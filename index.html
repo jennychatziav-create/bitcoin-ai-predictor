@@ -1,0 +1,266 @@
+
+<!DOCTYPE html>
+<html lang="el">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bitcoin AI Predictor</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1120;color:#f1f5f9;font-family:Arial,sans-serif}
+header{padding:22px;background:#111c30;text-align:center}
+h1{color:#f5b942;margin:0}
+main{max-width:950px;margin:auto;padding:18px}
+.card{background:#162238;border:1px solid #293750;border-radius:14px;padding:20px;margin-bottom:16px}
+.price{font-size:35px;font-weight:bold;color:#36d399}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+.value{font-size:22px;font-weight:bold;margin-top:8px}
+button{border:0;border-radius:9px;padding:13px;font-weight:bold;cursor:pointer;width:100%;margin-top:8px}
+.buy{background:#16a36a;color:white}
+.sell{background:#dc5353;color:white}
+canvas{width:100%;height:180px}
+small{color:#aab8ca}
+input{width:100%;padding:12px;border-radius:8px;border:1px solid #42516a;background:#0b1120;color:white}
+table{width:100%;font-size:13px;text-align:left}
+td,th{padding:9px;border-bottom:1px solid #293750}
+</style>
+</head>
+<body>
+<header>
+<h1>₿ BITCOIN AI PREDICTOR</h1>
+<small>Έξυπνη ανάλυση αγοράς Bitcoin</small>
+</header>
+<main>
+<div class="card">
+<small>ΤΡΕΧΟΥΣΑ ΤΙΜΗ BITCOIN</small>
+<div class="price" id="price">Φόρτωση...</div>
+<div id="change">Αναμονή δεδομένων</div>
+<small id="updated">Σύνδεση με αγορά...</small>
+</div>
+
+<div class="grid">
+<div class="card">
+<small>ΕΙΚΟΝΙΚΟ ΚΕΦΑΛΑΙΟ</small>
+<div class="value" id="balance">100,00 €</div>
+</div>
+<div class="card">
+<small>ΑΞΙΑ BITCOIN</small>
+<div class="value" id="btcValue">0,00 €</div>
+</div>
+<div class="card">
+<small>ΚΑΤΕΧΟΜΕΝΑ BTC</small>
+<div class="value" id="btc">0</div>
+</div>
+<div class="card">
+<small>ΚΕΡΔΟΣ / ΖΗΜΙΑ</small>
+<div class="value" id="profit">0,00 €</div>
+</div>
+</div>
+
+<div class="card">
+<h3>📈 Γράφημα Bitcoin</h3>
+<canvas id="chart" width="850" height="180"></canvas>
+<small>Ιστορικό τιμών από τη στιγμή που ανοίγει η σελίδα.</small>
+</div>
+
+<div class="card">
+<h3>🤖 Ανάλυση αγοράς</h3>
+<div class="value" id="signal">Αναμονή δεδομένων</div>
+<p id="analysis">Το σύστημα συλλέγει δεδομένα.</p>
+<small>Πειραματική ένδειξη, όχι εγγυημένη πρόβλεψη.</small>
+</div>
+
+<div class="card">
+<h3>💰 Εικονική αγορά Bitcoin</h3>
+<label>Ποσό αγοράς σε ευρώ</label>
+<input id="buyAmount" type="number" value="20" min="0.01" step="0.01">
+<button class="buy" onclick="buyBTC()">ΑΓΟΡΑ BTC (DEMO)</button>
+<hr style="border-color:#293750;margin:20px 0">
+<label>Ποσοστό Bitcoin προς πώληση (%)</label>
+<input id="sellAmount" type="number" value="100" min="1" max="100">
+<button class="sell" onclick="sellBTC()">ΠΩΛΗΣΗ BTC (DEMO)</button>
+</div>
+
+<div class="card">
+<h3>📋 Ιστορικό συναλλαγών</h3>
+<table>
+<thead><tr><th>Πράξη</th><th>Ποσό</th><th>Τιμή</th></tr></thead>
+<tbody id="history"></tbody>
+</table>
+</div>
+<div class="card">
+<button onclick="resetDemo()" style="background:#39465c;color:white">
+Επαναφορά δοκιμαστικού λογαριασμού
+</button>
+<small>Όλες οι συναλλαγές είναι εικονικές. Δεν αγοράζεται πραγματικό Bitcoin.</small>
+</div>
+</main>
+
+<script>
+const KEY="bitcoin_predictor_demo_v1";
+let wallet;
+try{
+ wallet=JSON.parse(localStorage.getItem(KEY));
+}catch(e){wallet=null}
+
+if(!wallet || !Number.isFinite(wallet.cash) ||
+ !Number.isFinite(wallet.btc) || !Array.isArray(wallet.history)){
+ wallet={cash:100,btc:0,invested:0,history:[]};
+}
+
+let currentPrice=0;
+let change24=0;
+let prices=[];
+
+const euro=n=>Number(n).toLocaleString("el-GR",{
+ minimumFractionDigits:2,maximumFractionDigits:2
+});
+
+function save(){
+ localStorage.setItem(KEY,JSON.stringify(wallet));
+}
+
+function render(){
+ const btcValue=wallet.btc*currentPrice;
+ const total=wallet.cash+btcValue;
+ const profit=total-100;
+
+ document.getElementById("balance").textContent=euro(wallet.cash)+" €";
+ document.getElementById("btcValue").textContent=euro(btcValue)+" €";
+ document.getElementById("btc").textContent=wallet.btc.toFixed(8);
+ document.getElementById("profit").textContent=
+ (profit>=0?"+":"")+euro(profit)+" €";
+
+ document.getElementById("history").innerHTML=
+ wallet.history.map(t=>`
+ <tr><td>${t.type}</td><td>${t.amount}</td><td>${t.price}</td></tr>
+ `).join("");
+}
+
+async function getPrice(){
+ try{
+  const response=await fetch(
+   "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=eur&include_24hr_change=true"
+  );
+  if(!response.ok)throw new Error("API unavailable");
+  const data=await response.json();
+
+  currentPrice=Number(data.bitcoin.eur);
+  change24=Number(data.bitcoin.eur_24h_change);
+
+  prices.push(currentPrice);
+  if(prices.length>40)prices.shift();
+
+  document.getElementById("price").textContent=euro(currentPrice)+" €";
+  document.getElementById("change").textContent=
+   (change24>=0?"+":"")+change24.toFixed(2)+"% / 24 ώρες";
+  document.getElementById("updated").textContent=
+   "Ενημέρωση: "+new Date().toLocaleTimeString("el-GR");
+
+  analyze();
+  drawChart();
+  render();
+ }catch(error){
+  document.getElementById("updated").textContent=
+   "Αποτυχία λήψης τιμής. Θα γίνει νέα προσπάθεια.";
+ }
+}
+
+function analyze(){
+ const signal=document.getElementById("signal");
+ const analysis=document.getElementById("analysis");
+
+ if(change24>2){
+  signal.textContent="Θετική τάση";
+  signal.style.color="#36d399";
+  analysis.textContent="Η ημερήσια μεταβολή είναι θετική. Δεν αποτελεί από μόνη της σήμα αγοράς.";
+ }else if(change24< -2){
+  signal.textContent="Αρνητική τάση";
+  signal.style.color="#ff7777";
+  analysis.textContent="Η ημερήσια μεταβολή είναι αρνητική. Χρειάζεται προσοχή.";
+ }else{
+  signal.textContent="Ουδέτερη τάση";
+  signal.style.color="#f5b942";
+  analysis.textContent="Δεν παρατηρείται ισχυρή ημερήσια κατεύθυνση.";
+ }
+}
+
+function buyBTC(){
+ const amount=Number(document.getElementById("buyAmount").value);
+ if(!currentPrice)return alert("Δεν υπάρχει διαθέσιμη τιμή.");
+ if(!Number.isFinite(amount)||amount<=0||amount>wallet.cash)
+  return alert("Μη έγκυρο ποσό ή ανεπαρκές υπόλοιπο.");
+
+ if(!confirm("Εικονική αγορά "+euro(amount)+" €;"))return;
+
+ const quantity=amount/currentPrice;
+ wallet.cash-=amount;
+ wallet.btc+=quantity;
+ wallet.invested+=amount;
+ wallet.history.unshift({
+  type:"Αγορά",
+  amount:quantity.toFixed(8)+" BTC",
+  price:euro(currentPrice)+" €"
+ });
+ save();
+ render();
+}
+
+function sellBTC(){
+ const percentage=Number(document.getElementById("sellAmount").value);
+ if(!currentPrice)return alert("Δεν υπάρχει διαθέσιμη τιμή.");
+ if(!Number.isFinite(percentage)||percentage<=0||percentage>100)
+  return alert("Εισάγετε ποσοστό από 1 έως 100.");
+ if(wallet.btc<=0)return alert("Δεν διαθέτετε Bitcoin.");
+
+ if(!confirm("Εικονική πώληση "+percentage+"%;"))return;
+
+ const quantity=wallet.btc*percentage/100;
+ const proceeds=quantity*currentPrice;
+
+ wallet.btc-=quantity;
+ wallet.cash+=proceeds;
+ wallet.history.unshift({
+  type:"Πώληση",
+  amount:quantity.toFixed(8)+" BTC",
+  price:euro(currentPrice)+" €"
+ });
+ save();
+ render();
+}
+
+function drawChart(){
+ const canvas=document.getElementById("chart");
+ const ctx=canvas.getContext("2d");
+ ctx.clearRect(0,0,canvas.width,canvas.height);
+ if(prices.length<2)return;
+
+ const min=Math.min(...prices);
+ const max=Math.max(...prices);
+ const range=max-min||1;
+
+ ctx.beginPath();
+ prices.forEach((p,i)=>{
+  const x=i/(prices.length-1)*canvas.width;
+  const y=canvas.height-10-((p-min)/range)*(canvas.height-20);
+  if(i===0)ctx.moveTo(x,y);
+  else ctx.lineTo(x,y);
+ });
+ ctx.strokeStyle="#36d399";
+ ctx.lineWidth=3;
+ ctx.stroke();
+}
+
+function resetDemo(){
+ if(!confirm("Επαναφορά λογαριασμού;"))return;
+ wallet={cash:100,btc:0,invested:0,history:[]};
+ save();
+ render();
+}
+
+render();
+getPrice();
+setInterval(getPrice,30000);
+</script>
+</body>
+</html>
